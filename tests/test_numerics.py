@@ -84,3 +84,67 @@ def test_bootstrap_needs_no_target_labels_or_calibration_outcomes():
 
     with pytest.raises(ValueError, match="matching rows"):
         bootstrap_rc(cal, (*target[:2], None, target[3][:-1]), rng, draws=11)
+
+
+@pytest.mark.parametrize("scale", [1e-180, 1e16, 1e180])
+def test_ols_rank_and_hc1_are_independent_of_units(scale):
+    a = np.array([1.0, -1.0, 1.0, -1.0])
+    b = np.array([1.0, 1.0, -1.0, -1.0])
+    design = np.column_stack((np.ones(4), a * scale))
+    beta, se = hc1(design, 1 + a + b)
+    np.testing.assert_allclose(beta * [1, scale], [1, 1], atol=1e-12)
+    # The residual is b, with all squared residuals one and 4 - 2 df.
+    np.testing.assert_allclose(se * [1, scale], np.sqrt(0.5), atol=1e-12)
+    other = np.column_stack((np.ones(4), b))
+    m = calibrated_values(other, scale * a, 1 + a, other, scale * a)
+    np.testing.assert_allclose(m, 1 + a, atol=1e-12)
+
+
+@pytest.mark.parametrize("copies", [2, 6])
+def test_tiny_positive_ridge_penalty_on_duplicate_proxies(copies):
+    v = np.ones((4, 1))
+    x = np.array([1.0, -1.0, 1.0, -1.0])
+    p = np.tile(x[:, None], (1, copies))
+    penalty = 1e-17
+    m = calibrated_values(v, p, x, v, p, penalty)
+    np.testing.assert_allclose(m, x * copies / (copies + penalty), atol=1e-12)
+    with pytest.raises(IdentificationError):
+        calibrated_values(v, p, x, v, p, penalty=0)
+
+
+def test_ridge_assigns_equal_weights_to_identical_proxies():
+    x = np.random.default_rng(11).normal(size=100)
+    proxy = np.tile([1.0, -1.0], 50)
+    v = np.ones((len(x), 1))
+    p = np.column_stack((proxy, proxy))
+    # Evaluate each coefficient separately by varying one target proxy at a time.
+    m = calibrated_values(v, p, x, np.ones((2, 1)), np.eye(2), 1e-17)
+    np.testing.assert_allclose(m, x.mean() + proxy @ x / (2 * len(x)), atol=1e-12)
+
+
+def test_bootstrap_accepts_the_same_lists_as_rc_fit():
+    d, w, x, y = np.random.default_rng(614).normal(size=(4, 20))
+    v = np.column_stack((np.ones(20), d))
+    expected = bootstrap_rc(
+        (v, w, x, None), (v, w, None, y), np.random.default_rng(1), 7
+    )
+    actual = bootstrap_rc(
+        (v.tolist(), w.tolist(), x.tolist(), None),
+        (v.tolist(), w.tolist(), None, y.tolist()),
+        np.random.default_rng(1),
+        7,
+    )
+    np.testing.assert_allclose(actual, expected)
+
+
+def test_ridge_nearly_redundant_proxy_keeps_control_moments():
+    rng = np.random.default_rng(17)
+    d, w, e = rng.normal(size=(3, 80))
+    v = np.column_stack((np.ones(len(d)), d))
+    x = d + w + e
+    proxy = d + 1e-10 * w
+    m = calibrated_values(v, proxy, x, v, proxy, 0.1)
+    np.testing.assert_allclose(v.T @ (x - m), 0, atol=1e-12)
+    ref = calibrated_values(v, w, x, v, w, 0.1)
+    # Storing the perturbation in float64 already loses some precision.
+    np.testing.assert_allclose(m, ref, atol=1e-5)

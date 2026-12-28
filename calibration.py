@@ -7,26 +7,36 @@ class IdentificationError(ValueError):
     """The requested unregularized regression has no unique coefficient."""
 
 
-def ols(design, outcome):
+def _scaled_fit(design, outcome):
     design = np.asarray(design, dtype=float)
     outcome = np.asarray(outcome, dtype=float)
-    if design.ndim != 2 or len(outcome) != len(design):
+    if design.ndim != 2 or outcome.ndim not in (1, 2) or len(outcome) != len(design):
         raise ValueError("Incompatible regression arrays")
     if not np.isfinite(design).all() or not np.isfinite(outcome).all():
         raise ValueError("Regression arrays must be finite")
+    # Rank should reflect dependence between columns, not their reporting units.
+    units = np.max(np.abs(design), axis=0, initial=0)
+    if np.any(units == 0):
+        raise IdentificationError("Regressor matrix is rank deficient")
+    design = design / units
     coef, _, rank, _ = np.linalg.lstsq(design, outcome, rcond=None)
     if rank < design.shape[1]:
         raise IdentificationError("Regressor matrix is rank deficient")
-    return coef
+    return design, coef, units
+
+
+def ols(design, outcome):
+    """Return full-rank least-squares coefficients in the original units."""
+    _, coef, units = _scaled_fit(design, outcome)
+    return coef / (units if coef.ndim == 1 else units[:, None])
 
 
 def hc1(design, outcome):
     """OLS coefficients and heteroskedasticity-robust standard errors."""
-    design = np.asarray(design, dtype=float)
     outcome = np.asarray(outcome, dtype=float)
     if outcome.ndim != 1:
         raise ValueError("HC1 requires a single outcome vector")
-    coef = ols(design, outcome)
+    design, coef, units = _scaled_fit(design, outcome)
     n, p = design.shape
     if n <= p:
         raise IdentificationError("No residual degrees of freedom")
@@ -35,7 +45,8 @@ def hc1(design, outcome):
     # condition number and can turn a positive variance into a negative one.
     q, r = np.linalg.qr(design)
     influence = np.linalg.solve(r, q.T * residual)
-    return coef, np.sqrt(n / (n - p)) * np.linalg.norm(influence, axis=1)
+    se = np.sqrt(n / (n - p)) * np.hypot.reduce(influence, axis=1)
+    return coef / units, se / units
 
 
 def _design(v, p):
@@ -70,6 +81,10 @@ def calibrated_values(v_cal, p_cal, x_cal, v_target, p_target, penalty=0.0):
     projection = ols(v_cal, p_cal)
     x_projection = ols(v_cal, x_cal)
     residual_p = p_cal - v_cal @ projection
+    # Reorthogonalize before scaling a nearly redundant proxy. Apply this
+    # small correction separately so adding it to projection cannot erase it.
+    correction = ols(v_cal, residual_p)
+    residual_p -= v_cal @ correction
     residual_x = x_cal - v_cal @ x_projection
     # A proxy in the span of V has no residual information. Standardizing
     # roundoff would manufacture a predictor. Use a relative tolerance for
@@ -81,17 +96,16 @@ def calibrated_values(v_cal, p_cal, x_cal, v_target, p_target, penalty=0.0):
         return v_target @ x_projection
     scale = norm[keep] / np.sqrt(len(v_cal))
     standardized = residual_p[:, keep] / scale
-    n, p = standardized.shape
-    if p <= n:
-        coef = np.linalg.solve(
-            standardized.T @ standardized + n * penalty * np.eye(p),
-            standardized.T @ residual_x,
-        )
-    else:
-        coef = standardized.T @ np.linalg.solve(
-            standardized @ standardized.T + n * penalty * np.eye(n), residual_x
-        )
+    # Forming Z'Z can round a small positive penalty away. Use the SVD
+    # directly with NumPy's relative rank tolerance. An absolute cutoff
+    # can give exact duplicate columns different weights as n grows.
+    u, s, vt = np.linalg.svd(standardized, full_matrices=False)
+    keep_s = s > max(standardized.shape) * np.finfo(float).eps * s[0]
+    n = len(standardized)
+    gain = (s[keep_s] / n) / (s[keep_s] ** 2 / n + penalty)
+    coef = (vt[keep_s].T * gain) @ (u[:, keep_s].T @ residual_x)
     target_p = p_target[:, keep] - v_target @ projection[:, keep]
+    target_p -= v_target @ correction[:, keep]
     return v_target @ x_projection + (target_p / scale) @ coef
 
 
@@ -108,7 +122,9 @@ def resample(sample, rng):
     if any(a is not None and len(a) != n for a in sample):
         raise ValueError("Sample arrays must have matching rows")
     indices = rng.integers(n, size=n)
-    return tuple(None if array is None else array[indices] for array in sample)
+    return tuple(
+        None if array is None else np.asarray(array)[indices] for array in sample
+    )
 
 
 def bootstrap_rc(calibration, target, rng, draws=399):
