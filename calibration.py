@@ -78,6 +78,15 @@ def calibrated_values(v_cal, p_cal, x_cal, v_target, p_target, penalty=0.0):
     if penalty == 0:
         coef = ols(np.column_stack((v_cal, p_cal)), x_cal)
         return np.column_stack((v_target, p_target)) @ coef
+    # With an explicit intercept we can shift each control toward zero
+    # without changing its span. Otherwise subtracting large fitted terms
+    # (e.g., Unix timestamps) can give a redundant proxy spurious variation.
+    intercept = (v_cal == 1).all(axis=0) & (v_target == 1).all(axis=0)
+    if intercept.any() and len(v_cal):
+        origin = np.clip(0.0, v_cal.min(axis=0), v_cal.max(axis=0))
+        origin[intercept] = 0.0
+        v_cal = v_cal - origin
+        v_target = v_target - origin
     projection = ols(v_cal, p_cal)
     x_projection = ols(v_cal, x_cal)
     residual_p = p_cal - v_cal @ projection

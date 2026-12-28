@@ -148,3 +148,22 @@ def test_ridge_nearly_redundant_proxy_keeps_control_moments():
     ref = calibrated_values(v, w, x, v, w, 0.1)
     # Storing the perturbation in float64 already loses some precision.
     np.testing.assert_allclose(m, ref, atol=1e-5)
+
+
+@pytest.mark.parametrize("unit", [1.0, 1000.0])
+def test_centered_time_is_redundant_with_intercept_and_timestamp(unit):
+    rng = np.random.default_rng(6)
+    elapsed = rng.integers(0, 86400, 20).astype(float)
+    x = rng.normal(size=len(elapsed))
+    target = np.array([10.0, 20000.0, 86400.0])
+
+    def controls(times):
+        return np.column_stack((np.ones(len(times)), (times + 1_700_000_000) * unit))
+
+    p = elapsed - elapsed.mean()
+    pt = target - elapsed.mean()
+    expected = x.mean() + pt * ((p @ x) / (p @ p))
+    actual = calibrated_values(
+        controls(elapsed), p, x, controls(target), pt, penalty=0.1
+    )
+    np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12)
