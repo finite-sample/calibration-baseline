@@ -18,6 +18,8 @@ For a linear model `Y = beta_D D + beta_X X + beta_Z Z + error`:
 
 This requires the stated outcome exclusion condition, sufficient rank, and valid calibration for the target population. It does not by itself establish causality. The bootstrap statement does not extend automatically to arbitrary regularized or flexible calibration.
 
+In `rc_fit` and `bootstrap_rc`, pass samples as `(V, P, X, Y)`. The calibration outcome and the target label may be omitted with `(V_cal, P_cal, X_cal, None)` and `(V_target, P_target, None, Y_target)`. Include the intercept in `V` and keep columns in the same order in both samples. Ridge calibration ignores proxies with no residual variation after adjustment for `V`. If the calibrated covariate adds no independent direction, the outcome regression remains unidentified.
+
 ## Illustrations
 
 - Omitting treatment from calibration changes its population coefficient from 0.5 to 1 in an exact confounding example.
