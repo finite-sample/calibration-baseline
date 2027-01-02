@@ -29,7 +29,7 @@ The simulation uses a frozen, independently trained affine ridge prediction to i
 
 ## Reproduce
 
-Python 3.11+ and a LaTeX installation with `latexmk`, `pdflatex`, and `bibtex` are required. The lockfile records the dependency resolution used for replication.
+Python 3.14+ and a LaTeX installation with `latexmk`, `pdflatex`, and `bibtex` are required. The lockfile records the dependency resolution used for replication.
 
 ```bash
 uv sync --extra dev

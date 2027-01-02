@@ -2,7 +2,7 @@
 name = "calibration-baseline"
 version = "0.1.0"
 description = "Replication code for Regression Calibration as a Baseline for Machine-Learned Covariates"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 dependencies = ["numpy>=2.0", "scipy>=1.13", "matplotlib>=3.9", "scikit-learn>=1.5"]
 
 [project.optional-dependencies]
